@@ -264,6 +264,43 @@ def login():
     return render_template("login.html", admin_exists=admin_exists)
 
 
+@app.route("/forgot-password", methods=["POST"])
+def forgot_password():
+    admin_exists = has_admin()
+    username_or_email = (request.form.get("username") or "").strip().lower()
+    otp_code = (request.form.get("otp") or "").strip()
+    new_password = request.form.get("new_password") or ""
+
+    if len(new_password) < 6:
+        return render_template("login.html", admin_exists=admin_exists, forgot_error="New password must be at least 6 characters.")
+
+    conn = get_db()
+    user = conn.execute(
+        "SELECT * FROM users WHERE username = ? OR email = ?",
+        (username_or_email, username_or_email)
+    ).fetchone()
+
+    if not user:
+        conn.close()
+        return render_template("login.html", admin_exists=admin_exists, forgot_error="Account not found.")
+
+    if not user["is_approved"]:
+        conn.close()
+        return render_template("login.html", admin_exists=admin_exists, forgot_error="Account is pending Administrator approval.")
+
+    totp = pyotp.TOTP(user["totp_secret"])
+    if not totp.verify(otp_code, valid_window=1):
+        conn.close()
+        return render_template("login.html", admin_exists=admin_exists, forgot_error="Invalid 6-digit Authenticator App code.")
+
+    new_hash = generate_password_hash(new_password)
+    conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user["id"]))
+    conn.commit()
+    conn.close()
+
+    return render_template("login.html", admin_exists=admin_exists, login_success="Password updated! Sign in with your new password.")
+
+
 @app.route("/register", methods=["POST"])
 def register():
     admin_exists = has_admin()
